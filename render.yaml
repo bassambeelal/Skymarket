@@ -1,0 +1,23 @@
+# Render.com blueprint - deploys SkyMarket as a single free web service.
+# In the Render dashboard: New + -> Blueprint -> pick this repository.
+services:
+  - type: web
+    name: skymarket
+    runtime: node
+    plan: free
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: JWT_SECRET
+        generateValue: true
+      # Refill the database with demo data after each deploy (the free tier
+      # has an ephemeral disk). Set to "0" once real students are using it
+      # together with a persistent database.
+      - key: SEED_ON_BOOT
+        value: "1"
+      # Uncomment to restrict signups to school emails only:
+      # - key: ALLOWED_EMAIL_DOMAIN
+      #   value: sun.edu.ng
