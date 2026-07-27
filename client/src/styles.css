@@ -244,6 +244,8 @@ body {
   border-radius: 999px;
 }
 
+.load-more { display: flex; justify-content: center; padding: 28px 0 4px; }
+
 .empty-state {
   text-align: center;
   padding: 48px 20px;

@@ -5,7 +5,15 @@
       "name": "server",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--prefix", "server"],
-      "port": 4000
+      "port": 4000,
+      "autoPort": true
+    },
+    {
+      "name": "production",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["start"],
+      "port": 4400,
+      "autoPort": true
     },
     {
       "name": "client",

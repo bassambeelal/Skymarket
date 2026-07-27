@@ -1,57 +1,76 @@
 const express = require('express');
 const cors = require('cors');
+const compression = require('compression');
 const path = require('path');
 const fs = require('fs');
+const config = require('./config');
+const { store, backend } = require('./store');
 const { requireAuth } = require('./middleware/auth');
-const { db } = require('./db');
-
-// On hosts with ephemeral disks (e.g. Render free tier) the database starts
-// empty after every deploy - optionally refill it with demo data.
-if (process.env.SEED_ON_BOOT === '1' && db.users.length === 0) {
-  require('./seed').runSeed();
-}
+const { UPLOADS_DIR } = require('./uploads');
 
 const app = express();
-const PORT = process.env.PORT || 4000;
 
+// Allow any origin: the web app is same-origin in production, and a future
+// mobile app sends no Origin header at all.
 app.use(cors());
-app.use(express.json());
+app.use(compression());
+app.use(express.json({ limit: '1mb' }));
 
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+// Local image files (production images are served by Cloudinary's CDN).
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '30d', fallthrough: true }));
 
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/listings', require('./routes/listings'));
-app.use('/api/orders', require('./routes/orders'));
-app.use('/api/chats', require('./routes/chats'));
-app.use('/api/favorites', require('./routes/favorites'));
+// All API routes live under one router mounted at both /api and /api/v1.
+// The versioned path is what a mobile app should use: released apps keep
+// working against /api/v1 even if the web app later moves to /api/v2.
+const api = express.Router();
+
+api.use('/auth', require('./routes/auth'));
+api.use('/listings', require('./routes/listings'));
+api.use('/orders', require('./routes/orders'));
+api.use('/chats', require('./routes/chats'));
+api.use('/favorites', require('./routes/favorites'));
 
 // Listings owned by the logged-in user (including sold ones).
-app.get('/api/my/listings', requireAuth, (req, res) => {
-  const mine = db.listings
-    .filter((l) => l.sellerId === req.user.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  res.json(mine);
+api.get('/my/listings', requireAuth, async (req, res, next) => {
+  try {
+    const page = await store.listings.search({
+      sellerId: req.user.id,
+      includeSold: true,
+      limit: 200,
+    });
+    res.json(page.items);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Counts for the navbar badges: unread chat messages + pending orders to fulfil.
-app.get('/api/notifications', requireAuth, (req, res) => {
-  const me = req.user.id;
-  const myConvIds = new Set(
-    db.conversations.filter((c) => c.buyerId === me || c.sellerId === me).map((c) => c.id)
-  );
-  const unreadMessages = db.messages.filter(
-    (m) => myConvIds.has(m.conversationId) && m.senderId !== me && !m.readBy.includes(me)
-  ).length;
-  const pendingOrders = db.orders.filter((o) => o.sellerId === me && o.status === 'pending').length;
-  res.json({ unreadMessages, pendingOrders });
+api.get('/notifications', requireAuth, async (req, res, next) => {
+  try {
+    const convs = await store.chats.listForUser(req.user.id);
+    const [unreadMessages, pendingOrders] = await Promise.all([
+      store.messages.totalUnread(convs.map((c) => c.id), req.user.id),
+      store.orders.countPendingForSeller(req.user.id),
+    ]);
+    res.json({ unreadMessages, pendingOrders });
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true, name: 'SkyMarket API' }));
+api.get('/health', (req, res) => {
+  res.json({ ok: true, name: 'SkyMarket API', storage: backend, images: config.useCloudinary ? 'cloudinary' : 'local' });
+});
+
+app.use('/api', api);
+app.use('/api/v1', api);
 
 // In production, serve the built React app (client/dist) from this server too,
 // so the whole site runs as a single service.
 const CLIENT_DIST = path.join(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(CLIENT_DIST)) {
+  // Hashed asset filenames never change contents, so cache them hard.
+  app.use('/assets', express.static(path.join(CLIENT_DIST, 'assets'), { maxAge: '1y', immutable: true }));
   app.use(express.static(CLIENT_DIST));
   app.use((req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
@@ -64,13 +83,42 @@ if (fs.existsSync(CLIENT_DIST)) {
 // Friendly JSON errors (e.g. multer file-size limit).
 app.use((err, req, res, next) => {
   if (err.name === 'MulterError') {
-    return res.status(400).json({ error: 'Image upload failed: ' + err.message });
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'That image is too large (max 8MB each).'
+        : 'Image upload failed: ' + err.message;
+    return res.status(400).json({ error: message });
   }
   console.error(err);
   res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`SkyMarket API running on http://localhost:${PORT}`);
-});
+async function start() {
+  await store.init();
 
+  // Hosts with an ephemeral disk start empty after every deploy - optionally
+  // refill with demo data so the site is never blank.
+  if (config.seedOnBoot && (await store.isEmpty())) {
+    await require('./seed').runSeed();
+  }
+
+  const server = app.listen(config.port, () => {
+    console.log(`SkyMarket API running on http://localhost:${config.port}`);
+    console.log(`  storage: ${backend}   images: ${config.useCloudinary ? 'cloudinary' : 'local disk'}`);
+  });
+
+  // Finish in-flight requests and close the database cleanly on shutdown.
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+      server.close(async () => {
+        await store.close();
+        process.exit(0);
+      });
+    });
+  }
+}
+
+start().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

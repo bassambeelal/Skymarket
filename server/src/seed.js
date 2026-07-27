@@ -1,27 +1,9 @@
-// Refreshes the demo accounts and sample data. Safe to re-run: it replaces
-// only demo-account data and never touches listings from real accounts.
-// Run with: npm run seed  (restart the server afterwards so it reloads the db)
-// Also runs automatically on boot when SEED_ON_BOOT=1 and the db is empty.
+// Fills the database with demo accounts and sample listings.
+// Run with: npm run seed        (wipes and re-creates the demo data)
+// Also runs automatically on boot when SEED_ON_BOOT=1 and the database is empty.
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const { db, save } = require('./db');
-
-function ensureUser(email, name, phone) {
-  let user = db.users.find((u) => u.email === email);
-  if (!user) {
-    user = {
-      id: crypto.randomUUID(),
-      name,
-      email,
-      phone,
-      passwordHash: bcrypt.hashSync('password123', 10),
-      favorites: [],
-      createdAt: new Date().toISOString(),
-    };
-    db.users.push(user);
-  }
-  return user;
-}
+const { store } = require('./store');
 
 const items = [
   {
@@ -135,49 +117,64 @@ const foods = [
   },
 ];
 
-function runSeed() {
-  const demo = ensureUser('demo@sun.edu.ng', 'Demo Student', '08012345678');
-  const vendor = ensureUser('vendor@sun.edu.ng', 'Amina Yusuf', '08023456789');
+function makeUser(name, email, phone) {
+  return {
+    id: crypto.randomUUID(),
+    name,
+    email,
+    phone,
+    passwordHash: bcrypt.hashSync('password123', 10),
+    favorites: [],
+    createdAt: new Date().toISOString(),
+  };
+}
 
-  // Wipe previous demo-account listings (and orders/chats hanging off them).
-  const demoIds = new Set([demo.id, vendor.id]);
-  db.listings = db.listings.filter((l) => !demoIds.has(l.sellerId));
-  const keptListingIds = new Set(db.listings.map((l) => l.id));
-  db.orders = db.orders.filter((o) => keptListingIds.has(o.listingId));
-  const keptConvIds = new Set();
-  db.conversations = db.conversations.filter((c) => {
-    const keep = keptListingIds.has(c.listingId);
-    if (keep) keptConvIds.add(c.id);
-    return keep;
-  });
-  db.messages = db.messages.filter((m) => keptConvIds.has(m.conversationId));
+// Wipes the database and re-creates the demo data. Refuses to run on a
+// database that already has accounts unless { force: true } is passed, so a
+// stray `npm run seed` can never delete real students' listings.
+async function runSeed({ force = false } = {}) {
+  if (!force && !(await store.isEmpty())) {
+    console.log('Database already has accounts - not seeding.');
+    console.log('To wipe it and recreate the demo data, run: npm run seed -- --force');
+    return false;
+  }
+
+  await store.reset();
+
+  const demo = makeUser('Demo Student', 'demo@sun.edu.ng', '08012345678');
+  const vendor = makeUser('Amina Yusuf', 'vendor@sun.edu.ng', '08023456789');
+  await store.users.insert(demo);
+  await store.users.insert(vendor);
 
   const now = Date.now();
   let i = 0;
-  function pushListing(sellerId, type, data) {
+  async function addListing(seller, type, data) {
     const listing = {
       id: crypto.randomUUID(),
-      sellerId,
+      sellerId: seller.id,
       type,
       condition: 'Brand New',
       availableDays: [],
       ...data,
       category: type === 'food' ? 'Food & Drinks' : data.category,
-      phone: db.users.find((u) => u.id === sellerId).phone,
+      phone: seller.phone,
       images: [],
+      imageIds: [],
       status: 'available',
+      // Stagger creation times so the feed looks natural.
       createdAt: new Date(now - i++ * 5 * 60 * 60 * 1000).toISOString(),
     };
-    db.listings.push(listing);
+    await store.listings.insert(listing);
     return listing;
   }
 
-  items.forEach((s) => pushListing(demo.id, 'item', s));
-  const foodListings = foods.map((s) => pushListing(vendor.id, 'food', s));
+  for (const item of items) await addListing(demo, 'item', item);
+  const foodListings = [];
+  for (const food of foods) foodListings.push(await addListing(vendor, 'food', food));
 
   // A sample order + chat so the Orders and Chats pages aren't empty.
   const jollof = foodListings[0];
-  db.orders.push({
+  await store.orders.insert({
     id: crypto.randomUUID(),
     listingId: jollof.id,
     title: jollof.title,
@@ -197,38 +194,49 @@ function runSeed() {
     listingId: jollof.id,
     buyerId: demo.id,
     sellerId: vendor.id,
+    lastMessageText: null,
+    lastMessageSenderId: null,
     createdAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
-    lastMessageAt: new Date(now - 50 * 60 * 1000).toISOString(),
+    lastMessageAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
   };
-  db.conversations.push(conv);
-  db.messages.push(
-    {
-      id: crypto.randomUUID(),
-      conversationId: conv.id,
-      senderId: demo.id,
-      text: 'Hi! Do you deliver to the campus gate on Fridays?',
-      createdAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
-      readBy: [demo.id, vendor.id],
-    },
-    {
-      id: crypto.randomUUID(),
-      conversationId: conv.id,
-      senderId: vendor.id,
-      text: 'Yes! I deliver around campus between 1pm and 3pm. Just place your order before 10am 😊',
-      createdAt: new Date(now - 50 * 60 * 1000).toISOString(),
-      readBy: [vendor.id],
-    }
-  );
+  await store.chats.insert(conv);
 
-  save();
+  await store.messages.insert({
+    id: crypto.randomUUID(),
+    conversationId: conv.id,
+    senderId: demo.id,
+    text: 'Hi! Do you deliver to the campus gate on Fridays?',
+    createdAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+    readBy: [demo.id, vendor.id],
+  });
+  await store.messages.insert({
+    id: crypto.randomUUID(),
+    conversationId: conv.id,
+    senderId: vendor.id,
+    text: 'Yes! I deliver around campus between 1pm and 3pm. Just place your order before 10am 😊',
+    createdAt: new Date(now - 50 * 60 * 1000).toISOString(),
+    readBy: [vendor.id],
+  });
+
   console.log('Seeded demo data:');
   console.log(`  Student account: demo@sun.edu.ng / password123 (${items.length} listings)`);
   console.log(`  Food vendor:     vendor@sun.edu.ng / password123 (${foods.length} food listings)`);
   console.log('  Plus 1 sample order and 1 sample chat between them.');
+  return true;
 }
 
+// Allow running this file directly: npm run seed [-- --force]
 if (require.main === module) {
-  runSeed();
+  const force = process.argv.includes('--force');
+  store
+    .init()
+    .then(() => runSeed({ force }))
+    .then(() => store.close())
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error('Seeding failed:', err);
+      process.exit(1);
+    });
 }
 
 module.exports = { runSeed };

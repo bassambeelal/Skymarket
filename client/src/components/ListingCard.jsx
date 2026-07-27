@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { formatNaira, timeAgo } from '../api';
+import { formatNaira, timeAgo, imageUrl } from '../api';
 import { CATEGORY_EMOJI } from '../constants';
 import { useAuth } from '../AuthContext';
 
@@ -18,7 +18,7 @@ export default function ListingCard({ listing }) {
     <Link to={`/listing/${listing.id}`} className="card">
       <div className="card-image">
         {listing.images?.length ? (
-          <img src={listing.images[0]} alt={listing.title} loading="lazy" />
+          <img src={imageUrl(listing.images[0], 400)} alt={listing.title} loading="lazy" />
         ) : (
           <div className="card-placeholder" data-category={listing.category}>
             {CATEGORY_EMOJI[listing.category] || '📦'}

@@ -34,7 +34,9 @@ Built with **React (Vite)** on the frontend and **Node.js + Express** on the bac
     └── src/
         ├── routes/      # auth, listings (CRUD + uploads), orders, chats, favorites
         ├── middleware/  # JWT auth middleware
-        ├── db.js        # JSON-file database (swap for MongoDB/Postgres later)
+        ├── store/       # storage adapters: mongo.js + json.js, same interface
+        ├── uploads.js   # image handling: Cloudinary or local disk
+        ├── config.js    # all environment variables in one place
         └── seed.js      # demo data
 ```
 
@@ -49,8 +51,9 @@ npm install --prefix server
 npm install --prefix client
 ```
 
-**2. (Optional) Seed demo data** — adds demo accounts and sample listings
-(safe to re-run; it refreshes demo data without touching real accounts):
+**2. (Optional) Seed demo data** — adds demo accounts and sample listings.
+It refuses to run if the database already has accounts, so it can't wipe real
+data by accident (add `-- --force` if you really want to reset):
 
 ```
 npm run seed --prefix server
@@ -71,38 +74,71 @@ npm run dev --prefix client     # App on http://localhost:5173
 
 Then open **http://localhost:5173** in your browser.
 
-## Configuration (optional)
+## Configuration
 
-Set these environment variables before starting the server:
+Every variable is optional — with none of them set, the app runs entirely
+locally with no accounts or keys needed.
 
 | Variable | Purpose | Example |
 |---|---|---|
+| `MONGODB_URI` | MongoDB connection string. **Unset = JSON file** (`server/data/db.json`) | `mongodb+srv://…` |
+| `CLOUDINARY_URL` | Cloudinary credentials. **Unset = photos on local disk** | `cloudinary://key:secret@cloud` |
 | `JWT_SECRET` | Secret for signing login tokens — **set your own in production** | any long random string |
 | `ALLOWED_EMAIL_DOMAIN` | Restrict signups to school emails | `sun.edu.ng` |
-| `PORT` | API port (default 4000) | `4000` |
-| `SEED_ON_BOOT` | Auto-seed demo data on boot when the db is empty (`1` = on) | `1` |
+| `PORT` | Port to listen on (default 4000) | `4000` |
+| `SEED_ON_BOOT` | Add demo data on boot, only if the database is empty | `1` |
+| `PAGE_SIZE` | Listings per page of the feed (default 24) | `24` |
 
-## Deploying online (Render, free)
+## Deploying for real use
 
-The repo includes a [render.yaml](render.yaml) blueprint that runs the whole app
-(API + built React client) as **one free web service**:
+The app is built to run as **one service** (API + React app together) backed by
+two free managed services that do the heavy lifting:
+
+- **MongoDB Atlas** — real database, so nothing is lost when the app restarts
+- **Cloudinary** — stores photos and delivers them from a CDN, automatically
+  resized and compressed per request. This is what keeps the app fast when
+  there are thousands of pictures
+
+### 1. Create the free accounts
+
+**MongoDB Atlas** ([mongodb.com/atlas](https://www.mongodb.com/atlas)) — create a
+free **M0** cluster. Under *Database Access* add a user; under *Network Access*
+allow access from anywhere (`0.0.0.0/0`) so Render can reach it. Then hit
+**Connect → Drivers** and copy the connection string — that's `MONGODB_URI`.
+
+**Cloudinary** ([cloudinary.com](https://cloudinary.com)) — sign up and copy the
+**API environment variable** from the dashboard — that's `CLOUDINARY_URL`.
+
+### 2. Deploy
 
 1. Push this repository to GitHub.
-2. Sign up at [render.com](https://render.com) (free, sign in with GitHub).
-3. In the dashboard click **New + → Blueprint**, pick this repository, and
-   click **Apply**. Render reads `render.yaml` and does the rest.
-4. After the first build (~2–3 min) your app is live at
-   `https://skymarket-XXXX.onrender.com` — share that link with anyone.
+2. At [render.com](https://render.com), sign in with GitHub.
+3. **New + → Blueprint**, pick this repository, **Apply**. Render reads
+   [render.yaml](render.yaml) and configures everything.
+4. When it asks for `MONGODB_URI` and `CLOUDINARY_URL`, paste the two values.
+5. After the first build (~3 min) the app is live at
+   `https://skymarket-XXXX.onrender.com`.
 
-**Free-tier things to know:**
+Open `/api/health` on the deployed site to confirm both are wired up — it should
+report `"storage":"mongodb"` and `"images":"cloudinary"`.
 
-- The service **sleeps after ~15 min without visitors**; the next visit takes
-  up to a minute to wake up. That's normal.
-- The disk is **wiped on every deploy/restart** — accounts, listings, photos,
-  and chats reset. `SEED_ON_BOOT=1` refills the demo data so the site is never
-  empty. For real day-to-day use, the next step is moving `server/src/db.js`
-  to a hosted database (e.g. free MongoDB Atlas or Neon Postgres) and photos
-  to a service like Cloudinary.
+### Handling real traffic
+
+What's already in place for scale:
+
+- **Cursor pagination** — the feed loads 24 listings at a time, so a thousand
+  listings costs the same as ten
+- **Database indexes** — created automatically on startup, so browsing,
+  searching and filtering stay fast as data grows
+- **CDN images with per-request resizing** — the browse grid downloads ~400px
+  thumbnails, not 4MB phone photos
+- **gzip compression** on API responses, and permanent caching of the app's
+  hashed asset files
+
+The remaining limit is Render's **free** instance, which sleeps after ~15
+minutes idle (first visitor then waits up to a minute). Upgrading that one
+service to the Starter plan (~$7/month) removes the sleeping and comfortably
+serves thousands of daily visits. Nothing else needs to change.
 
 To build and run the production version locally:
 
@@ -113,17 +149,36 @@ npm start       # serves app + API together on http://localhost:4000
 
 ## Where the data lives
 
-- Listings and accounts: `server/data/db.json`
-- Uploaded photos: `server/uploads/`
+**In production:** MongoDB Atlas (accounts, listings, orders, chats) and
+Cloudinary (photos).
 
-Both are created automatically and ignored by git. The database is a simple JSON
-file so the app runs anywhere with zero setup — `server/src/db.js` is the only
-file to change if you later move to MongoDB or PostgreSQL.
+**Locally, with no configuration:** `server/data/db.json` and `server/uploads/`.
+Both are created automatically and ignored by git.
+
+`server/src/store/` holds the two interchangeable storage adapters —
+`mongo.js` and `json.js` implement the same interface, and
+`server/src/store/index.js` picks one based on whether `MONGODB_URI` is set.
+Routes never know which is in use.
+
+## Building a mobile app later
+
+The API is ready to be used by a native app:
+
+- Every route is also served under **`/api/v1/…`** — build the mobile app
+  against that path and released versions keep working even if the web app
+  later moves to `/api/v2`
+- **Token authentication** (`Authorization: Bearer …`) works the same from a
+  phone as from the browser; there are no cookies or sessions
+- **Cursor pagination** (`?cursor=…`) suits infinite-scrolling mobile lists
+- **Image URLs are absolute** Cloudinary links, and the app can request any
+  size it needs by inserting a transformation — see `imageUrl()` in
+  `client/src/api.js` for the pattern to copy
 
 ## Ideas for future improvements
 
 - Ratings/reviews for sellers and food vendors
 - Admin dashboard for moderating listings
 - Push/email notifications for new orders and messages
-- Persistent database (MongoDB Atlas / Neon Postgres) + photo hosting (Cloudinary)
-  so deployed data survives restarts
+- WebSocket chat instead of polling (only needed at a few hundred simultaneous
+  active chatters)
+- Native mobile app against `/api/v1`

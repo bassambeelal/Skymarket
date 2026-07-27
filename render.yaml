@@ -1,4 +1,4 @@
-# Render.com blueprint - deploys SkyMarket as a single free web service.
+# Render.com blueprint - deploys SkyMarket as a single web service.
 # In the Render dashboard: New + -> Blueprint -> pick this repository.
 services:
   - type: web
@@ -13,11 +13,23 @@ services:
         value: "24"
       - key: JWT_SECRET
         generateValue: true
-      # Refill the database with demo data after each deploy (the free tier
-      # has an ephemeral disk). Set to "0" once real students are using it
-      # together with a persistent database.
+
+      # --- Storage: paste these into the Render dashboard ---
+      # MongoDB Atlas connection string. Without it the app falls back to a
+      # JSON file, which is wiped every time the service restarts.
+      - key: MONGODB_URI
+        sync: false
+      # Cloudinary credentials, copied from the Cloudinary dashboard. Without
+      # them photos go to the server's own disk and disappear on restart.
+      - key: CLOUDINARY_URL
+        sync: false
+
+      # Adds demo listings, but only when the database is completely empty -
+      # so it fills a brand-new deployment and then never touches real data
+      # again. Set to "0" to launch with a completely empty site.
       - key: SEED_ON_BOOT
         value: "1"
+
       # Uncomment to restrict signups to school emails only:
       # - key: ALLOWED_EMAIL_DOMAIN
       #   value: sun.edu.ng

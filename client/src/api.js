@@ -24,6 +24,22 @@ export async function api(path, { method = 'GET', body, formData } = {}) {
   return data;
 }
 
+// Cloudinary can resize and re-encode on the fly, so ask it for exactly the
+// size we need instead of downloading a full-size phone photo. f_auto picks
+// WebP/AVIF when the browser supports it; q_auto tunes compression.
+// Local development URLs (/uploads/...) are returned unchanged.
+export function imageUrl(url, width) {
+  if (!url) return url;
+  const marker = '/image/upload/';
+  const at = url.indexOf(marker);
+  if (at === -1) return url;
+  return (
+    url.slice(0, at + marker.length) +
+    `f_auto,q_auto,c_limit,w_${width}/` +
+    url.slice(at + marker.length)
+  );
+}
+
 export function formatNaira(amount) {
   return new Intl.NumberFormat('en-NG', {
     style: 'currency',

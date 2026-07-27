@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { api, formatNaira, whatsappLink, timeAgo } from '../api';
+import { api, formatNaira, whatsappLink, timeAgo, imageUrl } from '../api';
 import { useAuth } from '../AuthContext';
 import { nextDateFor, shortDate } from '../constants';
 
@@ -98,13 +98,17 @@ export default function ListingDetail() {
         <div className="detail-images">
           {listing.images?.length ? (
             <>
-              <img className="detail-main-image" src={listing.images[activeImage]} alt={listing.title} />
+              <img
+                className="detail-main-image"
+                src={imageUrl(listing.images[activeImage], 900)}
+                alt={listing.title}
+              />
               {listing.images.length > 1 && (
                 <div className="thumb-row">
                   {listing.images.map((src, i) => (
                     <img
                       key={src}
-                      src={src}
+                      src={imageUrl(src, 160)}
                       alt=""
                       className={i === activeImage ? 'active' : ''}
                       onClick={() => setActiveImage(i)}
