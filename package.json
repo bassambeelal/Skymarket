@@ -4,7 +4,8 @@
   "private": true,
   "description": "SkyMarket - campus marketplace for Skyline University Nigeria",
   "scripts": {
-    "build": "npm install --prefix server && npm install --prefix client && npm run build --prefix client",
+    "_comment": "Hosts set NODE_ENV=production, which makes npm skip devDependencies - but Vite is a devDependency and is needed to build the client, hence --include=dev.",
+    "build": "npm install --prefix server && npm install --include=dev --prefix client && npm run build --prefix client",
     "start": "node server/src/index.js",
     "seed": "npm run seed --prefix server",
     "dev:server": "npm run dev --prefix server",

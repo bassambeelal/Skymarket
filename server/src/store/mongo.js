@@ -16,8 +16,23 @@ function escapeRegex(text) {
 
 module.exports = {
   async init() {
-    client = new MongoClient(config.mongoUri, { maxPoolSize: 20 });
-    await client.connect();
+    client = new MongoClient(config.mongoUri, {
+      maxPoolSize: 20,
+      // Fail fast with a real error instead of hanging until the host gives up.
+      serverSelectionTimeoutMS: 10000,
+    });
+
+    try {
+      await client.connect();
+    } catch (err) {
+      // These two mistakes cause almost every failed first deployment.
+      console.error('\nCould not connect to MongoDB:', err.message);
+      console.error('  - "bad auth" means the username or password in MONGODB_URI is wrong.');
+      console.error('    Check you replaced <db_username> and <db_password> with real values.');
+      console.error('  - A timeout usually means Atlas is blocking this server.');
+      console.error('    In Atlas: Network Access -> add 0.0.0.0/0 and wait for it to go Active.\n');
+      throw err;
+    }
 
     // Atlas hands out connection strings with no database name, in which case
     // the driver would silently use "test". Fall back to a named database so
