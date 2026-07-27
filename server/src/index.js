@@ -94,6 +94,13 @@ app.use((err, req, res, next) => {
 });
 
 async function start() {
+  // Catch a bad MONGODB_URI here, where we can explain it, rather than letting
+  // the driver fail with something cryptic.
+  if (config.mongoUriError) {
+    config.banner(['CONFIGURATION ERROR', '', '  ' + config.mongoUriError]);
+    process.exit(1);
+  }
+
   await store.init();
 
   // Hosts with an ephemeral disk start empty after every deploy - optionally
