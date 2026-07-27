@@ -18,7 +18,12 @@ module.exports = {
   async init() {
     client = new MongoClient(config.mongoUri, { maxPoolSize: 20 });
     await client.connect();
-    const db = client.db();
+
+    // Atlas hands out connection strings with no database name, in which case
+    // the driver would silently use "test". Fall back to a named database so
+    // the data always lands somewhere obvious.
+    const nameInUri = config.mongoUri.split('/').pop().split('?')[0];
+    const db = client.db(nameInUri || 'skymarket');
 
     users = db.collection('users');
     listings = db.collection('listings');
