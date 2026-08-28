@@ -28,6 +28,7 @@ const db = (() => {
     l.type ||= 'item';
     l.availableDays ||= [];
     l.imageIds ||= [];
+    l.views ||= 0;
   }
   for (const c of data.conversations) {
     c.lastMessageText ??= null;
@@ -106,12 +107,20 @@ module.exports = {
 
   listings: {
     // Cursor-paginated feed. `before` is the createdAt of the last item seen.
-    async search({ search, category, type, includeSold, sellerId, limit, before }) {
+    async search({ search, category, type, includeSold, sellerId, limit, before, sort, minPrice, maxPrice }) {
       let items = db.listings;
       if (sellerId) items = items.filter((l) => l.sellerId === sellerId);
       if (!includeSold) items = items.filter((l) => l.status === 'available');
       if (category && category !== 'All') items = items.filter((l) => l.category === category);
       if (type) items = items.filter((l) => l.type === type);
+      if (minPrice !== undefined && minPrice !== null && minPrice !== '') {
+        const min = Number(minPrice);
+        if (Number.isFinite(min)) items = items.filter((l) => l.price >= min);
+      }
+      if (maxPrice !== undefined && maxPrice !== null && maxPrice !== '') {
+        const max = Number(maxPrice);
+        if (Number.isFinite(max)) items = items.filter((l) => l.price <= max);
+      }
       if (search) {
         const q = search.toLowerCase();
         items = items.filter(
@@ -119,7 +128,15 @@ module.exports = {
             l.title.toLowerCase().includes(q) || (l.description || '').toLowerCase().includes(q)
         );
       }
-      items = [...items].sort(byNewest);
+
+      if (sort === 'price_asc') {
+        items = [...items].sort((a, b) => a.price - b.price || b.createdAt.localeCompare(a.createdAt));
+      } else if (sort === 'price_desc') {
+        items = [...items].sort((a, b) => b.price - a.price || b.createdAt.localeCompare(a.createdAt));
+      } else {
+        items = [...items].sort(byNewest);
+      }
+
       if (before) items = items.filter((l) => l.createdAt < before);
       const page = items.slice(0, limit + 1);
       const hasMore = page.length > limit;
@@ -131,6 +148,15 @@ module.exports = {
     },
     async findById(id) {
       return clone(db.listings.find((l) => l.id === id));
+    },
+    async incrementViews(id) {
+      const listing = db.listings.find((l) => l.id === id);
+      if (listing) {
+        listing.views = (listing.views || 0) + 1;
+        save();
+        return clone(listing);
+      }
+      return null;
     },
     async findManyByIds(ids) {
       const wanted = new Set(ids);

@@ -145,6 +145,9 @@ export default function ListingDetail() {
             <span className="chip">{listing.category}</span>
             {!isFood && <span className="chip">{listing.condition}</span>}
             <span className="muted">Posted {timeAgo(listing.createdAt)}</span>
+            {listing.views !== undefined && (
+              <span className="muted">👁 {listing.views} {listing.views === 1 ? 'view' : 'views'}</span>
+            )}
           </div>
 
           {isFood && (

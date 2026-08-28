@@ -120,22 +120,37 @@ module.exports = {
   },
 
   listings: {
-    async search({ search, category, type, includeSold, sellerId, limit, before }) {
+    async search({ search, category, type, includeSold, sellerId, limit, before, sort, minPrice, maxPrice }) {
       const filter = {};
       if (sellerId) filter.sellerId = sellerId;
       if (!includeSold) filter.status = 'available';
       if (category && category !== 'All') filter.category = category;
       if (type) filter.type = type;
+      if (minPrice !== undefined && minPrice !== null && minPrice !== '') {
+        const min = Number(minPrice);
+        if (Number.isFinite(min)) filter.price = { ...filter.price, $gte: min };
+      }
+      if (maxPrice !== undefined && maxPrice !== null && maxPrice !== '') {
+        const max = Number(maxPrice);
+        if (Number.isFinite(max)) filter.price = { ...filter.price, $lte: max };
+      }
       if (search) {
         const rx = new RegExp(escapeRegex(search), 'i');
         filter.$or = [{ title: rx }, { description: rx }];
       }
       if (before) filter.createdAt = { $lt: before };
 
+      let sortObj = { createdAt: -1 };
+      if (sort === 'price_asc') {
+        sortObj = { price: 1, createdAt: -1 };
+      } else if (sort === 'price_desc') {
+        sortObj = { price: -1, createdAt: -1 };
+      }
+
       // Fetch one extra row to find out whether another page exists.
       const page = await listings
         .find(filter, NO_ID)
-        .sort({ createdAt: -1 })
+        .sort(sortObj)
         .limit(limit + 1)
         .toArray();
 
@@ -148,6 +163,13 @@ module.exports = {
     },
     async findById(id) {
       return listings.findOne({ id }, NO_ID);
+    },
+    async incrementViews(id) {
+      return listings.findOneAndUpdate(
+        { id },
+        { $inc: { views: 1 } },
+        { returnDocument: 'after', projection: { _id: 0 } }
+      );
     },
     async findManyByIds(ids) {
       return listings.find({ id: { $in: ids } }, NO_ID).toArray();
