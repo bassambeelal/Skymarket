@@ -50,7 +50,7 @@ function validateFields({ title, price, category, condition }) {
 // next page. Paginated so the feed stays fast with thousands of listings.
 router.get('/', async (req, res, next) => {
   try {
-    const { search, category, type, includeSold, cursor } = req.query;
+    const { search, category, type, includeSold, cursor, sort, minPrice, maxPrice } = req.query;
     const limit = Math.min(Math.max(Number(req.query.limit) || config.pageSize, 1), 50);
 
     const page = await store.listings.search({
@@ -60,6 +60,9 @@ router.get('/', async (req, res, next) => {
       includeSold: Boolean(includeSold),
       limit,
       before: cursor || null,
+      sort,
+      minPrice,
+      maxPrice,
     });
 
     res.json({ items: await attachSellers(page.items), nextCursor: page.nextCursor });
@@ -74,8 +77,14 @@ router.get('/meta/options', (req, res) => {
 
 router.get('/:id', async (req, res, next) => {
   try {
-    const listing = await store.listings.findById(req.params.id);
+    let listing = await store.listings.findById(req.params.id);
     if (!listing) return res.status(404).json({ error: 'Listing not found.' });
+
+    // Increment view count
+    if (store.listings.incrementViews) {
+      listing = (await store.listings.incrementViews(req.params.id)) || listing;
+    }
+
     res.json(await attachSellers(listing));
   } catch (err) {
     next(err);

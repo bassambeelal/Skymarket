@@ -1,0 +1,6 @@
+
+> skymarket@1.0.0 start
+> node server/src/index.js
+
+SkyMarket API running on http://localhost:4000
+  storage: json   images: local disk

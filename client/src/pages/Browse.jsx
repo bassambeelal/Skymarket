@@ -10,6 +10,9 @@ export default function Browse() {
   const [searchParams] = useSearchParams();
   const query = searchParams.get('q') || '';
   const [category, setCategory] = useState('All');
+  const [sort, setSort] = useState('newest');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
   const [listings, setListings] = useState(null);
   const [cursor, setCursor] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -19,11 +22,14 @@ export default function Browse() {
     const params = new URLSearchParams();
     if (query) params.set('search', query);
     if (category !== 'All') params.set('category', category);
+    if (sort !== 'newest') params.set('sort', sort);
+    if (minPrice) params.set('minPrice', minPrice);
+    if (maxPrice) params.set('maxPrice', maxPrice);
     if (nextCursor) params.set('cursor', nextCursor);
     return '/api/listings?' + params.toString();
   }
 
-  // Load the first page whenever the search or category changes.
+  // Load the first page whenever the search, category, sort, or price bounds change.
   useEffect(() => {
     let active = true;
     setListings(null);
@@ -41,7 +47,7 @@ export default function Browse() {
     return () => {
       active = false;
     };
-  }, [query, category]);
+  }, [query, category, sort, minPrice, maxPrice]);
 
   async function loadMore() {
     setLoadingMore(true);
@@ -73,6 +79,44 @@ export default function Browse() {
             {c}
           </button>
         ))}
+      </div>
+
+      <div className="filter-bar" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', margin: '1rem 0' }}>
+        <div>
+          <label style={{ fontSize: '0.85rem', color: '#666', marginRight: '0.5rem' }}>Sort:</label>
+          <select value={sort} onChange={(e) => setSort(e.target.value)} style={{ padding: '0.4rem 0.6rem', borderRadius: '6px', border: '1px solid #ccc' }}>
+            <option value="newest">Newest first</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+          </select>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <label style={{ fontSize: '0.85rem', color: '#666' }}>Min ₦:</label>
+          <input
+            type="number"
+            placeholder="Min"
+            value={minPrice}
+            onChange={(e) => setMinPrice(e.target.value)}
+            style={{ width: '90px', padding: '0.4rem', borderRadius: '6px', border: '1px solid #ccc' }}
+          />
+          <label style={{ fontSize: '0.85rem', color: '#666' }}>Max ₦:</label>
+          <input
+            type="number"
+            placeholder="Max"
+            value={maxPrice}
+            onChange={(e) => setMaxPrice(e.target.value)}
+            style={{ width: '90px', padding: '0.4rem', borderRadius: '6px', border: '1px solid #ccc' }}
+          />
+          {(minPrice || maxPrice || sort !== 'newest') && (
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => { setMinPrice(''); setMaxPrice(''); setSort('newest'); }}
+              style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem' }}
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
       </div>
 
       {query && (
